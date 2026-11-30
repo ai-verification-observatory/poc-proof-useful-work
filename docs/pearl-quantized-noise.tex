@@ -1,0 +1,130 @@
+% Open problem for batch 2 of questions for Anthropic.
+% Build: latexmk -pdf pearl-quantized-noise.tex
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{hyperref}
+\usepackage{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{conjecture}{Conjecture}
+\newtheorem{question}{Question}
+\crefname{question}{Question}{Questions}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb R}
+\newcommand{\E}{\mathbb E}
+\newcommand{\V}{\mathcal V}
+\newcommand{\Ttile}{T_{\mathrm{tile}}}
+\newcommand{\Tgen}{T_{\mathrm{gen}}}
+\newcommand{\RNE}{\mathrm{RNE}}
+
+\title{Is quantized low-rank noise as hard to multiply as generic matrices?\\[2pt]
+\large Pearl's proof-of-useful-work assumption, for compute verification}
+\author{Ond\v{r}ej Kub\r{u}}
+\date{Compute verification \quad\textbullet\quad \today}
+
+\begin{document}
+\maketitle
+
+\begin{description}
+  \item[Status:] open problem
+  \item[Priority:] top question of the contributor
+  \item[Batch 1:] new
+  \item[Related unpublished work:] O.~Kub\r{u}, K.~Lelis, A.~Porro, \emph{Assumptions beneath the Pearl protocol}, Iliad project proposal, 17 November 2026.
+\end{description}
+
+\section*{Background}
+
+A proof of useful work (PoUW) lets a party certify how much compute it spent through matrix products that it computes anyway. Pearl is the most mature PoUW implementation~\cite{trustbutveri}; its deployed protocol multiplies integer matrices~\cite{kubu}, and the scheme studied here is an FP8 scheme that Pearl has specified for GPUs~\cite{pearl}. To multiply $A\in\R^{m\times k}$ by $B^{\top}$ with $B\in\R^{n\times k}$, the miner adds low-rank noise derived from seeds that depend on commitments to $A$ and $B$, quantizes both operands to the 8-bit floating-point format FP8, and computes the product on a GPU. The output is split into tiles, blocks of rows and columns; the miner chooses this division, and the seeds are derived from it, so it is fixed before the noise is known. A tile whose hash falls below a target is a winning lottery ticket, and the verifier recomputes only that tile, bit for bit.
+Security rests on one informal assumption \cite[Assumption~1]{pearl}, where $Q$ is the protocol's quantization map and an admissible $k$ is one that the protocol allows:
+\begin{quote}
+For every admissible $k$, there is an $r\ll k$ with the following property. With high probability over random $r$-dimensional subspaces $U_A,U_B\subset\R^k$, the following holds. Draw the rows of $N_A,N_B$ randomly from $U_A,U_B$, respectively. On average, computing $Q(N_A)Q(N_B)^{\top}$ is not substantially easier than computing $Q(A)Q(B)^{\top}$, where $A,B$ have generic random rows in $\R^k$. The same protocol-approved $Q$ is used in both products. Both computations require work comparable to roughly $mnk$ multiply-accumulate operations.
+\end{quote}
+Pearl uses $r=32$ for $k\le 2^{16}$. The assumption concerns pure noise, that is, useful inputs $A=B=0$, and it quantifies neither ``not substantially easier'' nor ``on average''. For compute verification we use the scheme as follows. The operands are committed before the noise is drawn, the prover computes and commits to the whole noised product, and the verifier recomputes randomly chosen tiles. The prover then has to produce every tile correctly, and the assumption should mean that this costs about as much on noise as on generic operands. (Pearl's lottery, where the miner may compute only the tiles it finds cheap, and the number of tiles to check are separate questions.)
+
+\emph{Model.} Let $\V\subset\R$ be the set of finite values of the FP8 format E4M3 (3 mantissa bits, about $250$ values), and let $Q:\R\to\V$ be round-to-nearest, applied entrywise to matrices. Let $E_A\in\R^{m\times r}$, $E_B\in\R^{n\times r}$ and $F_A,F_B\in\R^{k\times r}$ have i.i.d.\ $N(0,1)$ entries, and set
+\[
+N_A=\lambda\, E_AF_A^{\top},\qquad N_B=\lambda\, E_BF_B^{\top},\qquad R_A=Q(N_A)-N_A,\qquad R_B=Q(N_B)-N_B,
+\]
+with the scale $\lambda=58/\sqrt{r}$, so that the entries of $N_A$ have root-mean-square size $58$, as in Pearl (consecutive E4M3 values near $58$ are $4$ apart). Row $i$ of $N_A$ has entries $\lambda\langle e_i,f_u\rangle$, where $e_i$ and $f_u$ are the rows of $E_A$ and $F_A$. This model idealizes Pearl's actual noise, described in \Cref{def:pearl}.
+
+\emph{Where hardness can come from.} Expanding,
+\[
+Q(N_A)Q(N_B)^{\top}=N_AN_B^{\top}+N_AR_B^{\top}+R_AN_B^{\top}+R_AR_B^{\top}.
+\]
+The first three terms cost $O((m+n)kr+mnr)$ operations through the rank-$r$ factors; the natural decomposition uses two products of rank $r$, so relative to the naive cost $mnk$ this is a fraction of order $2r/k+r/m+r/n$, about $6\%$ for $k=1024$ and large $m,n$. Up to this overhead and in exact arithmetic, the hard part is the product of the rounding errors $R_AR_B^{\top}$: from either of $Q(N_A)Q(N_B)^{\top}$ and $R_AR_B^{\top}$ one obtains the other by adding or subtracting the three cheap terms. The GPU, however, does not compute the exact product (\Cref{def:device}), and the verifier checks its output bit for bit. A shortcut in exact arithmetic therefore breaks the protocol only if it can be made bit-exact, for instance as a cheap approximate product plus an exact correction. Conversely, bit-exactness alone does not give hardness, since the naive algorithm might be beaten on structured inputs.
+
+\section*{Questions}
+
+\begin{definition}[device product]\label{def:device}
+For FP8 matrices $X\in\V^{a\times k}$ and $Y\in\V^{b\times k}$, the device product $\mathrm{dev}(X,Y)$ is the FP32 matrix that a Hopper GPU returns for $XY^{\top}$, as specified in \cite[App.~C.2]{pearl} following the measurements in~\cite{hawkeye}. In short, each product of two FP8 numbers is exact, but the products are processed in consecutive groups of $32$: each product and the running sum are truncated toward zero to $13$ mantissa bits relative to the largest stored exponent among the group's products and the running sum, they are added, and the sum is truncated again. The result therefore differs from the exact product in its low-order bits. The bit-level rules are in \cite[App.~C.2]{pearl}.
+\end{definition}
+
+\begin{definition}[Pearl's noise for zero inputs {\cite[App.~C.3, C.4]{pearl}}]\label{def:pearl}
+The noise factors $E$ and $F$ are FP8 matrices whose rows are seeded \emph{noise lines}: $r$ i.i.d.\ integers uniform on $\pm\{1,\dots,128\}$, rescaled to Euclidean norm about $256$ and rounded to FP8. The noise matrix $N$ is the device product of the two factors, rounded to the 16-bit format BF16. For useful input zero, the protocol's per-row scales are constants, and the quantized operand is
+\[
+\RNE_{\mathrm{FP8}}\bigl(\RNE_{\mathrm{BF16}}(\beta N)\bigr),\qquad \beta\approx5\cdot10^{-3},
+\]
+where $\RNE_T$ is round-to-nearest-even into the format $T$. Its entries have root-mean-square size about $58$, as in the model.
+\end{definition}
+
+\begin{question}[hardness of the noised product]\label{q:main}
+\emph{Machine model.} Work is measured on a word RAM with $64$-bit words: every integer or floating-point operation on words, every comparison and every memory access costs one unit. An algorithm is a program that works for all dimensions in the range below and contains no precomputed tables. It must be correct on every input, and its cost is its expected number of operations over the random inputs.
+
+\emph{Instances.} Fix $r=32$, an inner dimension $k$ with $2^{10}\le k\le2^{16}$ and $32\mid k$, and $m,n\le2^{24}$. In a \emph{noise instance} the algorithm receives, at no cost, the noise factors $E_A$, $F_A$, $E_B$, $F_B$ (as $64$-bit floating-point numbers) and the quantized operands $Q(N_A)$, $Q(N_B)$ computed from them, as FP8 codes. In a \emph{generic instance} it receives only $Q(G_A)$, $Q(G_B)$, where $G_A\in\R^{m\times k}$ and $G_B\in\R^{n\times k}$ have i.i.d.\ Gaussian entries of root-mean-square size $58$; their entries are distributed approximately like those of the noise, but the matrices have full rank. Let $W_{\mathrm{noise}}$ and $W_{\mathrm{gen}}$ be the least cost of an algorithm that outputs the required product (see the settings below) on noise and on generic instances. We measure savings against $T_{\mathrm{naive}}$, the cost of the naive algorithm that computes each entry of the output as a sum of $k$ products. The target statement is
+\[
+W_{\mathrm{noise}}\;\ge\;W_{\mathrm{gen}}-\varepsilon\,T_{\mathrm{naive}}.
+\]
+The required product depends on the setting:
+\begin{enumerate}
+  \item[(a)] \emph{Exact product, Gaussian model.} Output $Q(N_A)Q(N_B)^{\top}$ exactly. Every FP8 value is a multiple of $2^{-9}$, so each entry is a $64$-bit integer multiple of $2^{-18}$.
+  \item[(b)] \emph{Device product, Gaussian model.} Output $\mathrm{dev}(Q(N_A),Q(N_B))$ (\Cref{def:device}) bit for bit.
+  \item[(c)] \emph{Full protocol, pure noise.} As in (b), but with the factors and quantized operands of \Cref{def:pearl}, and the factors given as FP8 codes. In the generic instance, the operands are quantized with $Q$.
+\end{enumerate}
+The cost of multiplying generic matrices is itself unknown: the only proven lower bound on $W_{\mathrm{gen}}$ is the cost of reading the input and writing the output, far below $mnk$. The target can therefore not be checked by computing both sides. An answer may address any one of the settings, should say for which $m$ and $n$ it holds, and should take one of the following forms:
+\begin{enumerate}
+  \item[(i)] an \emph{attack}: an algorithm for noise instances whose cost is at least $0.05\,T_{\mathrm{naive}}$ below that of the best algorithm known for generic instances in the same machine model (the naive algorithm, if no better one is known), with both costs stated;
+  \item[(ii)] a \emph{reduction}: a transformation that turns any algorithm for noise instances into one for generic instances, calling it once on inputs distributed exactly as noise instances, at an additional cost of at most $\varepsilon\,T_{\mathrm{naive}}$ for an explicit $\varepsilon$; this gives $W_{\mathrm{gen}}\le W_{\mathrm{noise}}+\varepsilon\,T_{\mathrm{naive}}$;
+  \item[(iii)] a \emph{restricted lower bound}: a proof of the target statement with an explicit $\varepsilon$ for a restricted class of algorithms stated in the answer, with the operations allowed on $E$ and $F$ and their costs specified. The class should allow comparisons on $E$ and $F$, since otherwise the factors cannot help, but not arithmetic that recomputes the FP8 entries from them; for instance, algorithms that may compare linear functions of $E$ and $F$ at unit cost but perform arithmetic only on the FP8 entries of the input.
+\end{enumerate}
+\end{question}
+
+Setting (a) is the most tractable, and an attack in (a) is a natural first step towards one in (b) and (c), though it does not imply one. Setting (c) covers useless work that consists of the noise alone, for instance work that keeps the chips occupied during an emergency shutdown so that no capacity is left for other computations. An attack in form (i) is evidence against the target statement for $\varepsilon<0.05$; it refutes it if the generic algorithm used for comparison is optimal.
+
+\section*{What is known}
+
+\begin{itemize}
+  \item Komargodski and Weinstein~\cite{kw} give a PoUW with low-rank noise over a finite field. There, for adversarially chosen inputs such as $A=B=0$, the noised output is easy to compute, so every intermediate block of the computation is hashed, and security rests on an explicit hardness assumption about that transcript. Pearl instead claims that quantization makes the output itself hard \cite[Sec.~2]{pearl}. The methods of~\cite{kw} do not transfer directly, since they rely on the hashed transcript and on finite-field arithmetic.
+  \item Assumption~1 has no quantified statement and no reduction, and we know of no published cryptanalysis~\cite{kubu}. Pearl's own list of open problems asks for a noise distribution that is both secure and accurate \cite[Problem (2)]{polymath}.
+  \item Hawkeye~\cite{hawkeye} determines the bit-exact behaviour of tensor-core matrix products but does not address the hardness of the computation.
+  \item Assumption~1 concerns only pure noise. A prover that chooses one of the inputs, as in verified inference, could try to make the noised product easy, for instance with entries so large that quantization absorbs most of the noise. Pearl rules out such inputs by statistical checks with fixed thresholds that are justified only heuristically (\cite[Sec.~5]{pearl}; see also~\cite{kubu}). We leave this case aside.
+  \item \emph{A natural attack: range searching.} Fix a row $e=e_i$ of $E_A$. The entry $Q(\lambda\langle e,f_u\rangle)$ takes a given value $v\in\V$ exactly when the point $f_u$ lies in a slab, the region between two parallel hyperplanes orthogonal to $e$. So one row of $Q(N_A)Y$, for any matrix $Y$ with rows $y_u$, equals $\sum_v v\sum_{u:\,f_u\text{ in slab }v}y_u$. A prover can first compute sums of $y_u$ over sets of indices chosen using $F_A$, and then cover each slab with few of these sums, reusing them for all rows; this is slab range searching~\cite{agarwal-erickson}. For fixed $r$ and $k\to\infty$, partition trees answer one slab query with $O(k^{1-1/r})$ stored sums after near-linear preprocessing~\cite{chan,matousek}. At Pearl's parameters this bound is useless: one row needs about $250$ slab queries, and $k^{1-1/r}\ge k/\sqrt2$ for $k\le 2^{16}$, so the bound exceeds the naive cost of $k$ vector additions per row. Whether some other use of the low-rank structure saves a constant fraction at these parameters is open. Known lower bounds for halfspace and simplex range searching~\cite{chazelle,bcp} hold in the semigroup model, which forbids subtraction; setting (a) allows it, so they do not apply directly.
+\end{itemize}
+
+\section*{What would count as an answer}
+
+In one of the settings (a)--(c), an answer of form (i), (ii) or (iii) of \Cref{q:main}, with the range of $m,n$ that it covers.
+
+\section*{Why it matters for compute verification}
+
+A compute-limiting agreement needs a way to check how much compute a datacenter spent, in order to bound what is left for prohibited workloads such as large training runs. PoUW on the kernels that AI workloads already use is one of few candidate mechanisms. If a prover can compute the noised product with $\varepsilon\,T_{\mathrm{naive}}$ less work than generic products, that is, a fraction $\varepsilon$ of the naive cost, the certified work overstates its real work by about that fraction, and the difference is capacity left for undeclared workloads. Since certified work has to account for at least $90\%$ and, for the largest provers, probably $98\%$ or more of capacity~\cite{kubu}, an $\varepsilon$ of a few percent matters. Assumption~1 determines whether we can base the agreement on an adapted version of the Pearl protocol.
+  
+\begin{thebibliography}{99}
+\bibitem{pearl} Pearl Research Team, \emph{Pearl Floating Point Scheme Specification}, whitepaper, 2026, \url{https://pearlresearch.ai/Pearl_Whitepaper.pdf}.
+\bibitem{polymath} Pearl Polymath Project, list of open problems, 2026, \url{https://pearlpolymath.com}.
+\bibitem{kw} I.~Komargodski, O.~Weinstein, \emph{Proofs of useful work from arbitrary matrix multiplication}, 2025, \href{https://arxiv.org/abs/2504.09971}{arXiv:2504.09971}.
+\bibitem{kubu} O.~Kub\r{u}, \emph{Proof of useful work for verifying AI treaties}, blog post, 2026, \url{https://ondrejkubu.github.io/writing/pouw-verification.html}.
+\bibitem{trustbutveri} AI Verification Tech Map, \emph{Proofs of useful work for capacity accounting} (record M-0007), accessed November 2026, \url{https://trustbutveri.fyi/mechanisms/proofs-of-useful-work/}.
+\bibitem{hawkeye} E.~Badash, D.~Boneh, I.~Komargodski, M.~Srivastava, \emph{Hawkeye: Reproducing GPU-level non-determinism}, MLSys 2026, \href{https://arxiv.org/abs/2603.20421}{arXiv:2603.20421}.
+\bibitem{agarwal-erickson} P.~K.~Agarwal, J.~Erickson, \emph{Geometric range searching and its relatives}, in Advances in Discrete and Computational Geometry, Contemp.\ Math.\ 223, AMS, 1999.
+\bibitem{matousek} J.~Matou\v{s}ek, \emph{Efficient partition trees}, Discrete Comput.\ Geom.\ 8 (1992).
+\bibitem{chan} T.~M.~Chan, \emph{Optimal partition trees}, Discrete Comput.\ Geom.\ 47 (2012).
+\bibitem{chazelle} B.~Chazelle, \emph{Lower bounds on the complexity of polytope range searching}, J.\ Amer.\ Math.\ Soc.\ 2 (1989).
+\bibitem{bcp} H.~Br\"onnimann, B.~Chazelle, J.~Pach, \emph{How hard is half-space range searching?}, Discrete Comput.\ Geom.\ 10 (1993).
+\end{thebibliography}
+
+\end{document}
